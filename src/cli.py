@@ -20,7 +20,9 @@ def _parse_raw_headers(raw_headers: Optional[List[str]]) -> Dict[str, str]:
     for item in raw_headers:
         if ":" in item:
             k, v = item.split(":", 1)
-            headers[k.strip()] = v.strip()
+            key = k.strip()
+            if key:
+                headers[key] = v.strip()
     return headers
 
 
@@ -110,6 +112,7 @@ def analyze(
     samples: int = typer.Option(3, "--samples", "-s", help="Số lần gửi request để đo Baseline (2-3)"),
     enable_crawl: bool = typer.Option(False, "--crawl", "-c", help="Tự động thu thập toàn bộ endpoint từ URL trước khi phân tích"),
     crawl_depth: int = typer.Option(2, "--crawl-depth", help="Độ sâu crawl tối đa khi bật --crawl"),
+    max_pages: int = typer.Option(50, "--max-pages", help="Số trang tối đa được phép duyệt khi bật --crawl"),
     timeout: float = typer.Option(10.0, "--timeout", "-t", help="Thời gian chờ tối đa (giây)"),
 ):
     """
@@ -121,12 +124,18 @@ def analyze(
     try:
         targets: List[DiscoveredEndpoint] = []
         if enable_crawl:
+            if data is not None or json_data is not None:
+                console.print(
+                    "[yellow][!] Lưu ý: --data và --json được bỏ qua khi chạy ở chế độ --crawl.[/yellow]"
+                )
             console.print(f"[bold cyan][*][/bold cyan] Đang tự động thu thập các endpoint từ: [underline]{url}[/underline]")
-            crawler = WebCrawler(client=client, max_depth=crawl_depth)
+            crawler = WebCrawler(client=client, max_depth=crawl_depth, max_pages=max_pages)
             targets = crawler.crawl(url)
             console.print(f"[bold green][+][/bold green] Đã tìm thấy [bold]{len(targets)}[/bold] endpoint có tham số.")
-
-        if not targets:
+            if not targets:
+                console.print("[yellow][!] Không tìm thấy endpoint nào có tham số đầu vào để phân tích.[/yellow]")
+                return
+        else:
             targets = [DiscoveredEndpoint(url=url, method=method.upper(), data=None, source_url=url, depth=0)]
 
         for idx, target in enumerate(targets, start=1):
@@ -136,14 +145,18 @@ def analyze(
                     border_style="cyan",
                 )
             )
-            parsed = ParameterParser.parse(
-                url=target.url,
-                method=target.method,
-                data=target.data if target.data is not None else data,
-                json_data=json_data,
-                headers=custom_headers,
-                include_headers=include_headers,
-            )
+            try:
+                parsed = ParameterParser.parse(
+                    url=target.url,
+                    method=target.method,
+                    data=target.data if enable_crawl else data,
+                    json_data=None if enable_crawl else json_data,
+                    headers=custom_headers,
+                    include_headers=include_headers,
+                )
+            except ValueError as exc:
+                console.print(f"[bold red][!] Lỗi tham số đầu vào:[/bold red] {exc}")
+                raise typer.Exit(code=1)
 
             if not parsed.injection_points:
                 console.print("[yellow][!] Không có tham số đầu vào nào để kiểm thử trên endpoint này.[/yellow]\n")
@@ -160,6 +173,9 @@ def analyze(
 
             # 2. Ghi nhận Baseline
             baseline = BaselineEngine.record_baseline(client, parsed, num_samples=samples)
+            if baseline.status_code == 0 and baseline.error:
+                console.print(f"[bold red][!] Không thể đo Baseline do lỗi kết nối:[/bold red] {baseline.error}\n")
+                continue
             base_table = Table(title=f"2. Hồ sơ Phản hồi Chuẩn (Baseline - {baseline.num_samples} mẫu)")
             base_table.add_column("Thông số", style="cyan")
             base_table.add_column("Giá trị Đo lường", style="green")

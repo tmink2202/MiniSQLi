@@ -1,7 +1,7 @@
 import json
 import statistics
 from dataclasses import dataclass, field
-from typing import Any, List, Tuple
+from typing import Any, List, Optional, Tuple
 
 from bs4 import BeautifulSoup
 
@@ -24,6 +24,7 @@ class BaselineProfile:
     stdev_elapsed_ms: float
     dom_signature: Tuple[str, ...]
     sample_texts: List[str] = field(default_factory=list)
+    error: Optional[str] = None
 
 
 @dataclass
@@ -112,6 +113,7 @@ class BaselineEngine:
         avg_time = round(statistics.mean(times), 2)
         stdev_time = round(statistics.stdev(times), 2) if len(times) > 1 else 0.0
         dom_sig = cls.extract_structure_signature(texts[0])
+        first_error = next((r.error for r in responses if r.error), None)
 
         return BaselineProfile(
             url=parsed.full_url,
@@ -126,6 +128,7 @@ class BaselineEngine:
             stdev_elapsed_ms=stdev_time,
             dom_signature=dom_sig,
             sample_texts=texts,
+            error=first_error,
         )
 
     @classmethod
@@ -171,7 +174,7 @@ class BaselineEngine:
                         f"Máy chủ trả về lỗi HTTP {probe_res.status_code} "
                         f"(Baseline: {baseline.status_code}) khi thử ký tự '{delim}'."
                     )
-                elif probe_res.status_code in (400, 422) and baseline.status_code == 200:
+                elif probe_res.status_code in (400, 422) and 200 <= baseline.status_code < 300:
                     is_suspicious = False
                     reason = (
                         f"Đầu vào bị từ chối bởi bộ kiểm tra hợp lệ "

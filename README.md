@@ -44,22 +44,43 @@ Công cụ dòng lệnh (CLI) phục vụ rà quét, đo lường và phát hi�
 
 ## Yêu cầu hệ thống
 
+- Hệ điều hành: Windows 10/11 (PowerShell hoặc Command Prompt), Linux, hoặc macOS
 - Python 3.10 trở lên
 - PostgreSQL 14 trở lên (nếu sử dụng môi trường `testbed` cục bộ)
 
 ## Cài đặt
 
-1. Khởi tạo và kích hoạt môi trường ảo:
+1. Khởi tạo và kích hoạt môi trường ảo (`.venv`):
+
+**Trên Windows (PowerShell):**
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+```
+
+> Lưu ý: Nếu PowerShell báo lỗi chặn chạy script (`ExecutionPolicy`), hãy cấp quyền cho user hiện tại một lần rồi kích hoạt lại:
+> `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`
+> Hoặc dùng `py -3 -m venv .venv` nếu máy cài nhiều phiên bản Python qua Python Launcher.
+
+**Trên Windows (Command Prompt / CMD):**
+
+```cmd
+python -m venv .venv
+.\.venv\Scripts\activate.bat
+```
+
+**Trên Linux / macOS:**
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 ```
 
-2. Cài đặt các thư viện phụ thuộc:
+2. Cài đặt các thư viện phụ thuộc (sau khi đã kích hoạt `.venv`):
 
 ```bash
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 ```
 
 ## Thiết lập môi trường Testbed (Tùy chọn)
@@ -68,11 +89,21 @@ Môi trường testbed được cấu hình theo nguyên tắc quyền tối thi
 
 1. Khởi tạo cơ sở dữ liệu và tài khoản trên PostgreSQL:
 
+**Trên Windows (PowerShell / CMD):**
+
+```powershell
+psql -U postgres -f testbed/setup_db.sql
+```
+
+> Lưu ý: Nếu lệnh `psql` chưa có trong `PATH`, hãy chạy trực tiếp bằng đường dẫn cài đặt PostgreSQL (ví dụ: `& "C:\Program Files\PostgreSQL\16\bin\psql.exe" -U postgres -f testbed\setup_db.sql`) hoặc chạy trong **SQL Shell (psql)** đi kèm bộ cài PostgreSQL trên Windows.
+
+**Trên Linux / macOS:**
+
 ```bash
 sudo -u postgres psql -f testbed/setup_db.sql
 ```
 
-2. Khởi chạy máy chủ Flask cục bộ:
+2. Khởi chạy máy chủ Flask cục bộ (dùng chung cho mọi hệ điều hành sau khi kích hoạt `.venv`):
 
 ```bash
 python -m testbed.app
@@ -91,7 +122,7 @@ Máy chủ sẽ lắng nghe tại địa chỉ `http://127.0.0.1:5000`.
 
 ## Hướng dẫn sử dụng
 
-Sử dụng giao diện dòng lệnh thông qua module `src.cli`:
+Sử dụng giao diện dòng lệnh thông qua module `src.cli` (tương thích trên Windows PowerShell/CMD, Linux và macOS sau khi kích hoạt `.venv`):
 
 ```bash
 python -m src.cli --help
@@ -114,7 +145,7 @@ Các tùy chọn:
 Thu thập toàn bộ liên kết (`<a href>`) và biểu mẫu (`<form>`) có tham số trong cùng miền (Same-Origin):
 
 ```bash
-python -m src.cli crawl --url "http://127.0.0.1:5000/" --crawl-depth 2
+python -m src.cli crawl --url "http://127.0.0.1:5000/" --crawl-depth 2 --max-pages 50
 ```
 
 ### Phân tích tham số, đo Baseline và kiểm tra Heuristic (`analyze`)
@@ -126,7 +157,22 @@ Phân tích một URL cụ thể hoặc kết hợp `--crawl` để tự động
 python -m src.cli analyze --url "http://127.0.0.1:5000/vuln/error/products?category=books"
 
 # Tự động crawl toàn bộ trang đích và chạy phân tích Heuristic trên từng endpoint
-python -m src.cli analyze --url "http://127.0.0.1:5000/" --crawl
+python -m src.cli analyze --url "http://127.0.0.1:5000/" --crawl --crawl-depth 2 --max-pages 50
+
+# Kiểm thử kèm các HTTP Header phổ biến (User-Agent, Referer, X-Forwarded-For)
+python -m src.cli analyze --url "http://127.0.0.1:5000/vuln/error/products?category=books" --include-headers
+```
+
+> **Lưu ý về dấu ngoặc khi truyền `--json` trên Windows:**
+> - Trên **PowerShell** hoặc **Bash/Zsh**, dùng dấu nháy đơn bọc ngoài JSON: `--json '{"category": "books"}'`
+> - Trên **Windows CMD**, dùng dấu nháy kép bọc ngoài và escape dấu nháy kép bên trong: `--json "{\"category\": \"books\"}"`
+
+## Chạy kiểm thử tự động (Tests)
+
+Để chạy bộ unit test (dùng `MockAuditHttpClient`, không cần khởi chạy PostgreSQL hay Testbed):
+
+```bash
+python -m pytest -v
 ```
 
 ## Lưu ý pháp lý và Bảo mật

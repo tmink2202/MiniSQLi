@@ -35,6 +35,11 @@ class ParameterParser:
     """
 
     AUDITABLE_HEADERS = ("User-Agent", "Referer", "X-Forwarded-For")
+    DEFAULT_HEADER_VALUES: Dict[str, str] = {
+        "User-Agent": "SQLiAuditTool/0.1 (LocalTesting)",
+        "Referer": "",
+        "X-Forwarded-For": "127.0.0.1",
+    }
 
     @classmethod
     def parse(
@@ -48,7 +53,7 @@ class ParameterParser:
     ) -> ParsedRequest:
         """Bóc tách toàn bộ các điểm đầu vào từ thông tin HTTP request."""
         split_url = urlsplit(url)
-        base_url = urlunsplit((split_url.scheme, split_url.netloc, split_url.path, "", ""))
+        base_url = urlunsplit((split_url.scheme, split_url.netloc, split_url.path or "/", "", ""))
 
         query_params: Dict[str, str] = {}
         for k, v in parse_qsl(split_url.query, keep_blank_values=True):
@@ -65,9 +70,13 @@ class ParameterParser:
         parsed_json: Dict[str, Any] = {}
         if json_data:
             if isinstance(json_data, str):
-                loaded = json.loads(json_data)
-                if isinstance(loaded, dict):
-                    parsed_json = loaded
+                try:
+                    loaded = json.loads(json_data)
+                except json.JSONDecodeError as exc:
+                    raise ValueError(f"Dữ liệu JSON không hợp lệ: {exc.msg}") from exc
+                if not isinstance(loaded, dict):
+                    raise ValueError("Dữ liệu JSON body phải là một JSON object (dict).")
+                parsed_json = loaded
             elif isinstance(json_data, dict):
                 parsed_json = copy.deepcopy(json_data)
 
@@ -98,16 +107,23 @@ class ParameterParser:
 
         if include_headers:
             for h_name in cls.AUDITABLE_HEADERS:
-                # Tìm header không phân biệt hoa thường hoặc tạo mặc định nếu có yêu cầu quét header
+                # Tìm header không phân biệt hoa thường hoặc tạo giá trị mặc định đồng bộ với Baseline
                 matched_key = next((k for k in clean_headers if k.lower() == h_name.lower()), None)
                 if matched_key:
-                    injection_points.append(
-                        InjectionPoint(
-                            location="header",
-                            name=matched_key,
-                            original_value=clean_headers[matched_key],
-                        )
+                    header_name = matched_key
+                    header_val = clean_headers[matched_key]
+                else:
+                    header_name = h_name
+                    header_val = url if h_name == "Referer" else cls.DEFAULT_HEADER_VALUES[h_name]
+                    clean_headers[header_name] = header_val
+
+                injection_points.append(
+                    InjectionPoint(
+                        location="header",
+                        name=header_name,
+                        original_value=header_val,
                     )
+                )
 
         return ParsedRequest(
             method=method.upper(),

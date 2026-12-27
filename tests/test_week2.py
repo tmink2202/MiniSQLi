@@ -1,6 +1,10 @@
 import json
 from typing import Any, Dict, Optional
 
+import pytest
+from typer.testing import CliRunner
+
+import src.cli as cli_module
 from src.core.baseline import BaselineEngine
 from src.core.client import AuditHttpClient, HttpResponseData
 from src.core.crawler import WebCrawler
@@ -166,3 +170,56 @@ def test_baseline_and_heuristic_true_and_false_positives():
     base_safe_art = BaselineEngine.record_baseline(client, parsed_safe_art, num_samples=3)
     findings_safe_art = BaselineEngine.run_heuristic_check(client, parsed_safe_art, base_safe_art)
     assert all(not f.is_suspicious for f in findings_safe_art)
+
+
+def test_parameter_parser_default_headers_and_invalid_json():
+    parsed = ParameterParser.parse("http://127.0.0.1:5000", include_headers=True)
+    assert parsed.base_url == "http://127.0.0.1:5000/"
+    header_names = {p.name for p in parsed.injection_points if p.location == "header"}
+    assert header_names == {"User-Agent", "Referer", "X-Forwarded-For"}
+    assert parsed.headers["Referer"] == "http://127.0.0.1:5000"
+    assert parsed.headers["X-Forwarded-For"] == "127.0.0.1"
+
+    with pytest.raises(ValueError):
+        ParameterParser.parse("http://127.0.0.1:5000/", json_data="{invalid")
+
+
+def test_baseline_records_connection_error():
+    class ErrorClient(MockAuditHttpClient):
+        def send_request(self, method: str, url: str, **kwargs: Any) -> HttpResponseData:
+            return HttpResponseData(url, 0, "", {}, 1.0, 0, error="Connection refused")
+
+    parsed = ParameterParser.parse("http://127.0.0.1:5000/vuln/error/products?category=books")
+    baseline = BaselineEngine.record_baseline(ErrorClient(), parsed, num_samples=2)
+    assert baseline.status_code == 0
+    assert baseline.error == "Connection refused"
+
+
+def test_cli_analyze_crawl_mode_and_error_handling(monkeypatch):
+    monkeypatch.setattr(cli_module, "AuditHttpClient", lambda timeout=10.0: MockAuditHttpClient())
+    runner = CliRunner()
+
+    # 1. Chế độ --crawl không áp dụng --json sang các endpoint thu thập được
+    res_crawl = runner.invoke(
+        cli_module.app,
+        ["analyze", "--url", "http://127.0.0.1:5000/", "--crawl", "--crawl-depth", "1", "--json", '{"secret_json_key": 1}'],
+    )
+    assert res_crawl.exit_code == 0
+    assert "--data và --json được bỏ qua" in res_crawl.output
+    assert "secret_json_key" not in res_crawl.output
+
+    # 2. Chế độ --crawl không fallback khi không tìm thấy endpoint nào có tham số
+    res_empty = runner.invoke(
+        cli_module.app,
+        ["analyze", "--url", "http://127.0.0.1:5000/empty", "--crawl"],
+    )
+    assert res_empty.exit_code == 0
+    assert "Không tìm thấy endpoint nào có tham số đầu vào để phân tích." in res_empty.output
+
+    # 3. JSON không hợp lệ ở chế độ đơn lẻ báo lỗi gọn và thoát với mã lỗi 1
+    res_bad_json = runner.invoke(
+        cli_module.app,
+        ["analyze", "--url", "http://127.0.0.1:5000/search", "--method", "POST", "--json", "{invalid"],
+    )
+    assert res_bad_json.exit_code == 1
+    assert "Lỗi tham số đầu vào" in res_bad_json.output

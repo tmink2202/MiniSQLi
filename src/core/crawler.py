@@ -60,6 +60,7 @@ class WebCrawler:
         """Thực hiện thu thập các endpoint bắt đầu từ start_url theo thuật toán BFS."""
         normalized_start = self._normalize_url(start_url)
         queue: Deque[Tuple[str, int]] = deque([(normalized_start, 0)])
+        queued_pages: Set[str] = {normalized_start}
         visited_pages: Set[str] = set()
         seen_signatures: Set[Tuple[str, str, Tuple[str, ...]]] = set()
         discovered: List[DiscoveredEndpoint] = []
@@ -94,7 +95,7 @@ class WebCrawler:
             # 1. Thu thập các liên kết <a href="...">
             for a_tag in soup.find_all("a", href=True):
                 raw_href = a_tag["href"].strip()
-                if not raw_href or raw_href.startswith(("javascript:", "mailto:", "tel:")):
+                if not raw_href or raw_href.lower().startswith(("javascript:", "mailto:", "tel:", "data:")):
                     continue
 
                 abs_url = self._normalize_url(urljoin(current_url, raw_href))
@@ -116,7 +117,8 @@ class WebCrawler:
                             )
                         )
 
-                if depth < self.max_depth and abs_url not in visited_pages:
+                if depth < self.max_depth and abs_url not in visited_pages and abs_url not in queued_pages:
+                    queued_pages.add(abs_url)
                     queue.append((abs_url, depth + 1))
 
             # 2. Thu thập các biểu mẫu <form>
