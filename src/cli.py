@@ -8,6 +8,7 @@ from src.core.baseline import BaselineEngine
 from src.core.client import AuditHttpClient
 from src.core.crawler import DiscoveredEndpoint, WebCrawler
 from src.core.parser import ParameterParser
+from src.detectors import ErrorBasedDetector
 
 app = typer.Typer(help="Công cụ rà quét và đánh giá lỗ hổng SQL Injection phục vụ kiểm thử nội bộ.")
 console = Console()
@@ -28,9 +29,7 @@ def _parse_raw_headers(raw_headers: Optional[List[str]]) -> Dict[str, str]:
 
 @app.callback()
 def main():
-    """
-    SQLi Audit Tool CLI - Khung dòng lệnh quản lý các tác vụ kiểm thử.
-    """
+    """SQLi Audit Tool CLI - Khung dòng lệnh quản lý các tác vụ kiểm thử."""
     pass
 
 
@@ -162,7 +161,6 @@ def analyze(
                 console.print("[yellow][!] Không có tham số đầu vào nào để kiểm thử trên endpoint này.[/yellow]\n")
                 continue
 
-            # 1. Hiển thị các điểm đầu vào bóc tách được
             param_table = Table(title="1. Các Điểm Đầu vào Bóc tách được (Parameter Parser)")
             param_table.add_column("Vị trí (Location)", style="magenta")
             param_table.add_column("Tên Tham số", style="cyan")
@@ -171,7 +169,6 @@ def analyze(
                 param_table.add_row(pt.location, pt.name, pt.original_value)
             console.print(param_table)
 
-            # 2. Ghi nhận Baseline
             baseline = BaselineEngine.record_baseline(client, parsed, num_samples=samples)
             if baseline.status_code == 0 and baseline.error:
                 console.print(f"[bold red][!] Không thể đo Baseline do lỗi kết nối:[/bold red] {baseline.error}\n")
@@ -197,7 +194,6 @@ def analyze(
             base_table.add_row("Cấu trúc DOM/JSON", sig_preview)
             console.print(base_table)
 
-            # 3. Chạy kiểm tra Heuristic
             findings = BaselineEngine.run_heuristic_check(client, parsed, baseline)
             heur_table = Table(title="3. Kết quả Kiểm tra Heuristic (Ký tự đóng/mở chuỗi)")
             heur_table.add_column("Tham số", style="cyan")
@@ -229,12 +225,106 @@ def analyze(
             if suspicious_params:
                 console.print(
                     f"[bold red][!] Kết luận Heuristic:[/bold red] Phát hiện dấu hiệu bất thường tại tham số: "
-                    f"[bold yellow]{', '.join(sorted(suspicious_params))}[/bold yellow] -> Cần chuyển sang quét chuyên sâu (Tuần 3-6).\n"
+                    f"[bold yellow]{', '.join(sorted(suspicious_params))}[/bold yellow] -> Cần chuyển sang quét chuyên sâu.\n"
                 )
             else:
                 console.print(
                     "[bold green][✓] Kết luận Heuristic:[/bold green] Không phát hiện dấu hiệu bất thường trên các tham số.\n"
                 )
+    finally:
+        client.close()
+
+
+@app.command()
+def scan_error(
+    url: str = typer.Option(..., "--url", "-u", help="URL mục tiêu hoặc trang khởi đầu"),
+    method: str = typer.Option("GET", "--method", "-X", help="Phương thức HTTP (GET, POST)"),
+    data: Optional[str] = typer.Option(None, "--data", "-d", help="Dữ liệu Form body (x-www-form-urlencoded)"),
+    json_data: Optional[str] = typer.Option(None, "--json", "-j", help="Dữ liệu JSON body"),
+    header: Optional[List[str]] = typer.Option(None, "--header", "-H", help="HTTP Header bổ sung"),
+    include_headers: bool = typer.Option(False, "--include-headers", help="Đưa các Header phổ biến vào danh sách kiểm thử"),
+    enable_crawl: bool = typer.Option(False, "--crawl", "-c", help="Tự động thu thập toàn bộ endpoint từ URL trước khi quét"),
+    crawl_depth: int = typer.Option(2, "--crawl-depth", help="Độ sâu crawl tối đa khi bật --crawl"),
+    max_pages: int = typer.Option(50, "--max-pages", help="Số trang tối đa được phép duyệt khi bật --crawl"),
+    timeout: float = typer.Option(10.0, "--timeout", "-t", help="Thời gian chờ tối đa (giây)"),
+):
+    """
+    Thực hiện quy trình Tuần 3: Phát hiện SQL Injection dựa trên thông báo lỗi DBMS (Error-based).
+    """
+    client = AuditHttpClient(timeout=timeout)
+    custom_headers = _parse_raw_headers(header)
+    detector = ErrorBasedDetector()
+
+    try:
+        targets: List[DiscoveredEndpoint] = []
+        if enable_crawl:
+            console.print(f"[bold cyan][*][/bold cyan] Đang thu thập endpoint từ: [underline]{url}[/underline]")
+            crawler = WebCrawler(client=client, max_depth=crawl_depth, max_pages=max_pages)
+            targets = crawler.crawl(url)
+            if not targets:
+                console.print("[yellow][!] Không tìm thấy endpoint nào để quét.[/yellow]")
+                return
+        else:
+            targets = [DiscoveredEndpoint(url=url, method=method.upper(), data=None, source_url=url, depth=0)]
+
+        total_vuln = 0
+        for idx, target in enumerate(targets, start=1):
+            console.print(
+                Panel(
+                    f"[bold]Mục tiêu #{idx}:[/bold] [{target.method}] {target.url}",
+                    border_style="cyan",
+                )
+            )
+            parsed = ParameterParser.parse(
+                url=target.url,
+                method=target.method,
+                data=target.data if enable_crawl else data,
+                json_data=None if enable_crawl else json_data,
+                headers=custom_headers,
+                include_headers=include_headers,
+            )
+
+            if not parsed.injection_points:
+                console.print("[yellow][!] Không có tham số đầu vào để quét trên endpoint này.[/yellow]\n")
+                continue
+
+            baseline = BaselineEngine.record_baseline(client, parsed, num_samples=2)
+            findings = detector.scan(client, parsed, baseline)
+
+            table = Table(title="Kết quả Quét Error-based SQL Injection")
+            table.add_column("Tham số", style="cyan")
+            table.add_column("Payload", style="yellow")
+            table.add_column("Status (Base -> Probe)", justify="center")
+            table.add_column("DBMS nhận diện", style="magenta")
+            table.add_column("Kết luận", justify="center")
+            table.add_column("Chi tiết / Bằng chứng")
+
+            for f in findings:
+                verdict = (
+                    "[bold red]CÓ LỖ HỔNG (VULNERABLE)[/bold red]"
+                    if f.is_vulnerable
+                    else "[bold green]AN TOÀN (SAFE)[/bold green]"
+                )
+                if f.is_vulnerable:
+                    total_vuln += 1
+                table.add_row(
+                    f"{f.point.name} ({f.point.location})",
+                    f.payload,
+                    f"{f.baseline_status} -> {f.probe_status}",
+                    f.dbms or "-",
+                    verdict,
+                    f"{f.reason} | Bằng chứng: {f.evidence}" if f.evidence else f.reason,
+                )
+            console.print(table)
+
+        if total_vuln > 0:
+            console.print(
+                f"\n[bold red][!] Tổng kết:[/bold red] Phát hiện [bold]{total_vuln}[/bold] điểm có lỗi DBMS rò rỉ -> Xác nhận SQL Injection (Error-based).\n"
+            )
+        else:
+            console.print(
+                "\n[bold green][✓] Tổng kết:[/bold green] Không phát hiện dấu hiệu lỗi DBMS trên các mục tiêu đã quét.\n"
+            )
     finally:
         client.close()
 

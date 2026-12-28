@@ -1,0 +1,56 @@
+{
+  "postgresql": {
+    "display_name": "PostgreSQL",
+    "patterns": [
+      "syntax error at or near",
+      "unterminated quoted string at or near",
+      "unterminated dollar-quoted string",
+      "invalid input syntax for type",
+      "column .* does not exist",
+      "relation .* does not exist",
+      "psycopg\\.errors\\.",
+      "PG::SyntaxError",
+      "ERROR:\\s+syntax error"
+    ]
+  },
+  "mysql": {
+    "display_name": "MySQL / MariaDB",
+    "patterns": [
+      "You have an error in your SQL syntax",
+      "Warning:\\s+mysqli_",
+      "MySqlException",
+      "check the manual that corresponds to your MariaDB server version",
+      "check the manual that corresponds to your MySQL server version"
+    ]
+  },
+  "mssql": {
+    "display_name": "Microsoft SQL Server",
+    "patterns": [
+      "Unclosed quotation mark after the character string",
+      "Incorrect syntax near",
+      "Microsoft OLE DB Provider for SQL Server",
+      "SqlException",
+      "System\\.Data\\.SqlClient\\.SqlException"
+    ]
+  },
+  "oracle": {
+    "display_name": "Oracle Database",
+    "patterns": [
+      "ORA-00933",
+      "ORA-00936",
+      "ORA-01756",
+      "ORA-00907",
+      "quoted string not properly terminated",
+      "SQL command not properly ended"
+    ]
+  },
+  "sqlite": {
+    "display_name": "SQLite",
+    "patterns": [
+      "SQLITE_ERROR",
+      "near \".*\": syntax error",
+      "unrecognized token:",
+      "sqlite3\\.OperationalError"
+    ]
+  }
+}
